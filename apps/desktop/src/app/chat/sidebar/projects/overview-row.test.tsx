@@ -165,6 +165,65 @@ describe('ProjectOverviewRow', () => {
     await waitFor(() => expect(screen.getByTestId('rows').textContent).toBe('s1,s3,s4'))
   })
 
+  // "Show all" hydrates the lanes once and keeps that snapshot. A chat moved
+  // out of this project afterwards (drag onto another project row, or "Move to
+  // project") must leave the expanded list as soon as the refreshed tree drops
+  // it from this project's membership — not linger as a duplicate here while
+  // the target project lists it too.
+  it('drops a chat moved to another project from the expanded "Show all" list', async () => {
+    workspaceOpen.value = true
+    const five = Array.from({ length: 5 }, (_, index) => session(`s${index + 1}`, 500 - index))
+    const busy = { ...project, sessionCount: 5, sessionIds: five.map(item => item.id) } as SidebarProjectTree
+    projectsStore.fetchProjectSessions.mockResolvedValue({
+      ...busy,
+      repos: [{ groups: [{ sessions: five }] }]
+    } as unknown as SidebarProjectTree)
+
+    const renderRows = (items: SessionInfo[]) => <div data-testid="rows">{items.map(item => item.id).join(',')}</div>
+
+    const { rerender } = render(
+      <ProjectOverviewRow previewSessions={five.slice(0, 3)} project={busy} renderRows={renderRows} />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 5 sessions' }))
+    await waitFor(() => expect(screen.getByTestId('rows').textContent).toBe('s1,s2,s3,s4,s5'))
+
+    // s4 moved to another project: the refreshed tree no longer claims it here.
+    const remaining = five.filter(item => item.id !== 's4')
+    const after = { ...busy, sessionCount: 4, sessionIds: remaining.map(item => item.id) } as SidebarProjectTree
+
+    rerender(<ProjectOverviewRow previewSessions={remaining.slice(0, 3)} project={after} renderRows={renderRows} />)
+
+    expect(screen.getByTestId('rows').textContent).toBe('s1,s2,s3,s5')
+  })
+
+  // The tree's membership is capped by its session window; the hydrated lanes
+  // reach further back. A row the tree never claimed must stay visible — only
+  // rows that LEFT the membership after hydration drop out.
+  it('keeps hydrated rows the tree never claimed (past its session window)', async () => {
+    workspaceOpen.value = true
+    const six = Array.from({ length: 6 }, (_, index) => session(`s${index + 1}`, 600 - index))
+    const windowed = six.slice(0, 5).map(item => item.id)
+    const busy = { ...project, sessionCount: 6, sessionIds: windowed } as SidebarProjectTree
+    projectsStore.fetchProjectSessions.mockResolvedValue({
+      ...busy,
+      repos: [{ groups: [{ sessions: six }] }]
+    } as unknown as SidebarProjectTree)
+
+    const renderRows = (items: SessionInfo[]) => <div data-testid="rows">{items.map(item => item.id).join(',')}</div>
+
+    const { rerender } = render(
+      <ProjectOverviewRow previewSessions={six.slice(0, 3)} project={busy} renderRows={renderRows} />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 6 sessions' }))
+    await waitFor(() => expect(screen.getByTestId('rows').textContent).toBe('s1,s2,s3,s4,s5,s6'))
+
+    rerender(<ProjectOverviewRow previewSessions={six.slice(0, 3)} project={{ ...busy }} renderRows={renderRows} />)
+
+    expect(screen.getByTestId('rows').textContent).toBe('s1,s2,s3,s4,s5,s6')
+  })
+
   it('offers the "new session" add button on Home, which starts one with no folder', () => {
     const home = {
       id: '__no_project__',

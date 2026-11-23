@@ -135,13 +135,27 @@ export function ProjectOverviewRow({
   // (kept light on purpose); "Show all" hydrates THIS project's lanes on demand
   // rather than widening every project's preview window.
   const [expanded, setExpanded] = useState<SidebarProjectTree | null>(null)
+  // The project's membership (`sessionIds`) when `expanded` was hydrated.
+  const [expandedMemberIds, setExpandedMemberIds] = useState<ReadonlySet<string> | null>(null)
   const [expanding, setExpanding] = useState(false)
   const limit = showAllSessions || expanded ? Infinity : PROJECT_PREVIEW_COUNT
   const fetched = (previewSessions ?? []).slice(0, limit)
   const recent = fetched.length ? fetched : latestProjectSessions(project, limit)
   // The hydrated lanes come straight from the backend, so — like the drill-in
   // (index.tsx) — they haven't been through the tree's exclusion filter yet.
-  const visible = expanded && isSessionHidden ? excludeProjectSessions(expanded, isSessionHidden) : expanded
+  // They are also a one-shot snapshot: a chat moved to another project after
+  // "Show all" (drag onto a project row or "Move to project") would linger here
+  // as a duplicate. The tree's `sessionIds` is this project's membership, so a
+  // row it claimed when the lanes were hydrated and no longer claims has left.
+  // Comparing against the membership AT hydration (not just the current one)
+  // keeps rows past the tree's session window — never in either list — shown.
+  const memberIds = project.sessionIds ? new Set(project.sessionIds) : null
+
+  const isExpandedRowHidden = (session: SessionInfo) =>
+    Boolean(isSessionHidden?.(session)) ||
+    (memberIds !== null && Boolean(expandedMemberIds?.has(session.id)) && !memberIds.has(session.id))
+
+  const visible = expanded ? excludeProjectSessions(expanded, isExpandedRowHidden) : expanded
   const preview = renderRows ? (visible ? expandedProjectSessions(recent, visible) : recent) : []
   // Once hydrated, the whole project is reachable but mounts a page at a time
   // (a project can hold thousands of chats; the collapsed preview stays 3).
@@ -171,8 +185,14 @@ export function ProjectOverviewRow({
     }
 
     setExpanding(true)
+    const membersAtRequest = project.sessionIds ? new Set(project.sessionIds) : null
     fetchProjectSessions(project.id, { supersedable: false })
-      .then(tree => void (tree && setExpanded(tree)))
+      .then(tree => {
+        if (tree) {
+          setExpanded(tree)
+          setExpandedMemberIds(membersAtRequest)
+        }
+      })
       .catch(() => onEnter?.(project.id))
       .finally(() => setExpanding(false))
   }
