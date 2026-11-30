@@ -791,7 +791,10 @@ class SessionAuthority:
 
     async def receipt(self, actor, ref, admission_id):
         self.authorize(actor, ref, 'session:submit')
-        row = get_session_admission(self.db, admission_id=admission_id)
+        # Off the owner loop like the cancel and claim paths: Kanban workers poll this route, and
+        # the synchronous read was caught in watchdog stacks stalling every session (upstream #145022,
+        # backport of #157896).
+        row = await asyncio.to_thread(get_session_admission, self.db, admission_id=admission_id)
         if row is None or row['target_session_id'] != ref.session_id:
             raise RuntimeStoreError('not_found')
         from gateway.owner_identity import same_owner
@@ -826,7 +829,7 @@ class SessionAuthority:
         except RuntimeStoreError as exc:
             if exc.reason != 'stale_generation':
                 raise
-        row = get_session_admission(self.db, admission_id=admission_id)
+        row = await asyncio.to_thread(get_session_admission, self.db, admission_id=admission_id)
         if row is None or row['status'] != 'started':
             raise RuntimeStoreError('stale_generation')
         return row

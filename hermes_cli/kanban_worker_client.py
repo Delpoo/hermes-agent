@@ -119,7 +119,9 @@ async def _await_receipt(client, params, board_db, claim):
         receipt = await _receipt(client, claim)
     claim.answered = time.monotonic()
     while receipt['status'] not in {'terminal', 'unknown'}:
-        await asyncio.sleep(.2)
+        # 1 s, not 0.2 s: every poll is an RPC the owner dispatches on its loop, and N workers
+        # polling 5x/s is precisely the loop load that stalls hosts (upstream #145022, backport of #157896).
+        await asyncio.sleep(1)
         receipt = await _receipt(client, claim)
         claim.answered = time.monotonic()
     return receipt
