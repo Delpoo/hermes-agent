@@ -1835,15 +1835,20 @@ function upsertResolvedSession(
   // sidebar-cache upsert: the resolved row is still returned so an explicit
   // resume-by-id can open archived history, and a later request after a
   // settled rollback can publish normally.
+  const lineage = session._lineage_root_id ?? session.id
+
   if (
     session.archived ||
     identities.some(id => (id ? removed.has(id) : false)) ||
     tombstoneLifecycleChanged(tombstoneGenerationsAtRequestStart, identities)
   ) {
+    // Never relist it, but keep its owner reachable: opening an archived chat
+    // (Archived view, search hit, a stale project row) still reads its
+    // controls through the sync owner ladder (#156566).
+    parkOwnerRow(session, lineage)
+
     return
   }
-
-  const lineage = session._lineage_root_id ?? session.id
 
   // A hidden row (canonical Bot Chat, room plumbing) is unlisted by design:
   // inserting it into $sessions paints a sidebar row until the next refresh,
@@ -1885,6 +1890,17 @@ function upsertResolvedSession(
   setSessions(target === 'sessions' ? prepend : evict)
   setMessagingSessions(target === 'messaging' ? prepend : evict)
   setCronSessions(target === 'cron' ? prepend : evict)
+}
+
+function parkOwnerRow(session: SessionInfo, lineage: string): void {
+  if (!session.profile?.trim() && !session.connection_id?.trim()) {
+    return
+  }
+
+  setUnlistedSessionOwnerRows(prev => [
+    session,
+    ...prev.filter(existing => (existing._lineage_root_id ?? existing.id) !== lineage)
+  ])
 }
 
 // Every session row reachable through the profile-scoped project tree —
@@ -1990,6 +2006,12 @@ export async function probeStoredSession(
   const multiProfile = $profiles.get().length > 1
 
   if (cached && (cached.profile?.trim() || !multiProfile)) {
+    // A project-tree-only row (a project preview older than the recents page)
+    // is invisible to the sync owner ladder; park its owner off-list.
+    if (!ownerLookupSessionRows().some(row => sessionMatchesStoredId(row, storedSessionId))) {
+      parkOwnerRow(cached, cached._lineage_root_id ?? cached.id)
+    }
+
     return { status: 'found', session: cached }
   }
 

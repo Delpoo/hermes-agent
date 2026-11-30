@@ -259,6 +259,40 @@ describe('"Show all" list after chat actions (audit sidebar-stale)', () => {
     await waitFor(() => expect(rows()).toBe('s1,s2,s3,s4,Nuevo nombre'), { timeout: 1500 })
   })
 
+  it('a slow older refresh of the expanded list cannot drop a chat a newer refresh added', async () => {
+    // Two tree changes in a row start two background re-hydrates; the first
+    // answer is slow and lands last. Only the newest request may paint.
+    const x = chat('x', 150)
+    const y = chat('y', 120)
+    const withX = [...five, x]
+    const withXY = [...withX, y]
+    let resolveSlow: (tree: null | SidebarProjectTree) => void = () => undefined
+    projectsStore.fetchProjectSessions
+      .mockResolvedValueOnce(hydrated(five))
+      .mockImplementationOnce(
+        () =>
+          new Promise<null | SidebarProjectTree>(resolve => {
+            resolveSlow = resolve
+          })
+      )
+      .mockResolvedValue(hydrated(withXY))
+    $tree.set(treeState(five))
+    render(<SidebarHarness />)
+    await expandShowAll(5)
+    await waitFor(() => expect(rows()).toBe('s1,s2,s3,s4,s5'))
+
+    landTreeRefresh(treeState(withX), withX.map(item => item.id))
+    landTreeRefresh(treeState(withXY), withXY.map(item => item.id))
+    await waitFor(() => expect(rows()).toBe('s1,s2,s3,s4,x,y,s5'), { timeout: 1500 })
+
+    await act(async () => {
+      resolveSlow(hydrated(withX))
+      await Promise.resolve()
+    })
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(rows()).toBe('s1,s2,s3,s4,x,y,s5')
+  })
+
   it('a failed archive (rollback) keeps the chat in the expanded list', async () => {
     // Guard for any fix: the release edge must re-admit the row.
     projectsStore.fetchProjectSessions.mockResolvedValue(hydrated(five))

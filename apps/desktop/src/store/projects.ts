@@ -702,6 +702,10 @@ export async function fetchProjectSessions(
   }
 }
 
+// Bumped by local mutations whose effect the projects.tree node cannot show
+// (a rename of a non-preview row): open per-project snapshots re-hydrate.
+export const $projectSessionsEpoch = atom(0)
+
 // Mirror a successful rename into the cached project surfaces, the same
 // optimistic-layer contract as moveSessionToProject: the backend row IS
 // renamed, but the tree snapshot (overview previews + counts) still carries
@@ -727,6 +731,7 @@ export function applyRenamedSessionTitle(sessionId: string, title: string | null
     $projectTree.set(renamedTree)
   }
 
+  $projectSessionsEpoch.set($projectSessionsEpoch.get() + 1)
   void refreshProjectTree()
 }
 

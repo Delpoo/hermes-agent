@@ -1,6 +1,6 @@
 import { useStore } from '@nanostores/react'
 import type * as React from 'react'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { type NewSessionSplitHandler, startNewSessionDrag } from '@/app/chat/new-session-drag'
 import { Codicon } from '@/components/ui/codicon'
@@ -10,7 +10,14 @@ import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { $sidebarShowAllSessions } from '@/store/layout'
 import type { AgentProfileRoute } from '@/store/profile'
-import { fetchProjectSessions, projectProfile } from '@/store/projects'
+import { $projectSessionsEpoch, fetchProjectSessions, projectProfile } from '@/store/projects'
+import {
+  $removedSessionIds,
+  captureSessionTombstoneGenerations,
+  sessionRemovalIntersected,
+  type SessionTombstoneGenerationSnapshot,
+  tombstoneRowIds
+} from '@/store/session-removal'
 
 import {
   SIDEBAR_LEAD_ICON_SIZE,
@@ -138,6 +145,14 @@ export function ProjectOverviewRow({
   // The project's membership (`sessionIds`) when `expanded` was hydrated.
   const [expandedMemberIds, setExpandedMemberIds] = useState<ReadonlySet<string> | null>(null)
   const [expanding, setExpanding] = useState(false)
+  const hydrateRequest = useRef(0)
+  // Removal lifecycle when `expanded` was requested: a row archived/deleted
+  // after that stays hidden even once the projects.tree prune drops its
+  // tombstone (same guard as the #123685 page race, applied at render).
+  const [expandedRemovals, setExpandedRemovals] = useState<SessionTombstoneGenerationSnapshot | null>(null)
+  // Re-render on every tombstone edge (the guard reads non-reactive state).
+  useStore($removedSessionIds)
+  const sessionsEpoch = useStore($projectSessionsEpoch)
   const limit = showAllSessions || expanded ? Infinity : PROJECT_PREVIEW_COUNT
   const fetched = (previewSessions ?? []).slice(0, limit)
   const recent = fetched.length ? fetched : latestProjectSessions(project, limit)
@@ -153,6 +168,8 @@ export function ProjectOverviewRow({
 
   const isExpandedRowHidden = (session: SessionInfo) =>
     Boolean(isSessionHidden?.(session)) ||
+    (expandedRemovals !== null &&
+      tombstoneRowIds(session).some(id => sessionRemovalIntersected(expandedRemovals, id))) ||
     (memberIds !== null && Boolean(expandedMemberIds?.has(session.id)) && !memberIds.has(session.id))
 
   const visible = expanded ? excludeProjectSessions(expanded, isExpandedRowHidden) : expanded
@@ -175,6 +192,29 @@ export function ProjectOverviewRow({
       ? ((project.repos ?? []).map(repo => repo.path).find(root => (root ?? '').trim()) ?? project.path)
       : project.path
 
+  const hydrate = (background: boolean) => {
+    if (!background) {
+      setExpanding(true)
+    }
+
+    const membersAtRequest = project.sessionIds ? new Set(project.sessionIds) : null
+    const removalsAtRequest = captureSessionTombstoneGenerations()
+    // Two quick tree changes start two re-hydrates; only the latest may paint,
+    // so a slow older answer can't put back rows the newer one dropped.
+    const request = ++hydrateRequest.current
+
+    return fetchProjectSessions(project.id, { supersedable: false })
+      .then(tree => {
+        if (tree && request === hydrateRequest.current) {
+          setExpanded(tree)
+          setExpandedMemberIds(membersAtRequest)
+          setExpandedRemovals(removalsAtRequest)
+        }
+      })
+      .catch(() => (background ? undefined : onEnter?.(project.id)))
+      .finally(() => (background ? undefined : setExpanding(false)))
+  }
+
   const showAll = () => {
     // All-profiles view has no single backend to ask for one project's lanes;
     // drilling in is the reach there.
@@ -184,18 +224,22 @@ export function ProjectOverviewRow({
       return
     }
 
-    setExpanding(true)
-    const membersAtRequest = project.sessionIds ? new Set(project.sessionIds) : null
-    fetchProjectSessions(project.id, { supersedable: false })
-      .then(tree => {
-        if (tree) {
-          setExpanded(tree)
-          setExpandedMemberIds(membersAtRequest)
-        }
-      })
-      .catch(() => onEnter?.(project.id))
-      .finally(() => setExpanding(false))
+    void hydrate(false)
   }
+
+  // Keep an open "Show all" in step with the backend: re-hydrate (painting
+  // the current rows meanwhile) when the tree's membership for this project
+  // changes (chat moved in/out, unarchived, created, removed) or a local
+  // mutation the tree node can't reflect (rename) bumps the epoch.
+  const membershipRef = project.sessionIds
+  const isExpanded = expanded !== null
+
+  useEffect(() => {
+    if (isExpanded) {
+      void hydrate(true)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [membershipRef, project.sessionCount, sessionsEpoch])
 
   const lead = reorderable ? (
     <SidebarRowGrab
