@@ -44,6 +44,7 @@ def test_card_has_emoji_title_reversibility_and_text(monkeypatch):
     _fake_llm(monkeypatch, text="Here you go:\n" + MODEL_JSON, seen=seen)
     card = ac.build_card({"command": "python registro.py actualizar X", "description": "script via -c"}, "a:b:local-1")
     assert card["title"] == "🔧 Ajuste interno de Hermes"
+    assert card["label"] == "Ajuste interno de Hermes" and card["kind"] == "internal"
     assert card["reversible_label"] == "se puede deshacer"
     assert card["opening"].startswith("El chat «Auditoría»")
     assert card["explain_label"] == "Explicación" and card["command_label"] == "Ver comando técnico"

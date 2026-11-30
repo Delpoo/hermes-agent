@@ -227,6 +227,8 @@ def build_card(approval_data: dict, session_key: str) -> dict | None:
     reversible = (data or {}).get("reversible")
     card = {
         "title": labels["kind"].get(kind or "hermes", ""),
+        # Same name without the leading emoji: surfaces with their own icon set pick the icon by ``kind``.
+        "label": labels["kind"].get(kind or "hermes", "").split(" ", 1)[-1],
         "kind": kind or "",
         "reversible": reversible if reversible in REVERSIBLE else "",
         "reversible_label": labels["reversible"].get(reversible, ""),
