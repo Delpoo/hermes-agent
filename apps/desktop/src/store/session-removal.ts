@@ -34,7 +34,7 @@ let tombstoneGenerations: SessionTombstoneGenerationSnapshot = new Map()
 // for the renderer's whole lifetime, prune or not.
 let lastRemovalEdge: ReadonlyMap<string, boolean> = new Map()
 
-function setRemovedSessionIds(next: Set<string>): void {
+function setRemovedSessionIds(next: Set<string>, explicitReleases: string[] = []): void {
   const current = $removedSessionIds.get()
   const changed = new Set<string>()
 
@@ -46,6 +46,16 @@ function setRemovedSessionIds(next: Set<string>): void {
 
   for (const id of next) {
     if (!current.has(id)) {
+      changed.add(id)
+    }
+  }
+
+  // `applyProjectTreePayload` prunes acknowledged marks by writing the set
+  // directly, which keeps their removal edge (the page-race guard needs it).
+  // An explicit release (unarchive, rollback) of such an id must still flip
+  // the edge, or a snapshot taken before the removal keeps hiding the chat.
+  for (const id of explicitReleases) {
+    if (!next.has(id) && lastRemovalEdge.get(id) === true) {
       changed.add(id)
     }
   }
@@ -140,23 +150,21 @@ export function tombstoneSessions(ids: Array<null | string | undefined>): void {
 }
 
 export function untombstoneSessions(ids: Array<null | string | undefined>): void {
-  const current = $removedSessionIds.get()
-
-  if (!current.size) {
-    return
-  }
-
-  const next = new Set(current)
+  // No early return on an empty set: the projects.tree prune may already have
+  // dropped the mark, and the release edge must still be recorded.
+  const next = new Set($removedSessionIds.get())
+  const explicitReleases: string[] = []
 
   for (const id of ids) {
     const trimmed = id?.trim()
 
     if (trimmed) {
       next.delete(trimmed)
+      explicitReleases.push(trimmed)
     }
   }
 
-  setRemovedSessionIds(next)
+  setRemovedSessionIds(next, explicitReleases)
 }
 
 // Ids whose delete/archive RPC is still in flight. Their tombstones are pinned

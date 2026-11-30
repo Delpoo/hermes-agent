@@ -293,6 +293,33 @@ describe('"Show all" list after chat actions (audit sidebar-stale)', () => {
     expect(rows()).toBe('s1,s2,s3,s4,x,y,s5')
   })
 
+  it('a chat unarchived after the tree refresh pruned its mark shows again in the expanded list', async () => {
+    // s6 is past the tree's session window, so neither the archive nor the
+    // unarchive changes the project's membership and nothing re-hydrates the
+    // list: only the release edge of the unarchive can bring it back.
+    const six = [...five, chat('s6', 50)]
+    const claimed = six.slice(0, 5)
+    projectsStore.fetchProjectSessions.mockResolvedValue(hydrated(six))
+    const state = treeState(six, claimed)
+    $tree.set(state)
+    render(<SidebarHarness />)
+    await expandShowAll(6)
+    await waitFor(() => expect(rows()).toBe('s1,s2,s3,s4,s5,s6'))
+
+    act(() => {
+      tombstoneSessions(['s6'])
+      beginSessionMutation(['s6'])
+    })
+    act(() => endSessionMutation(['s6']))
+    // Same tree node (replaceEqualDeep keeps it): the prune, no re-hydrate.
+    landTreeRefresh(state, claimed.map(item => item.id))
+    expect(rows()).toBe('s1,s2,s3,s4,s5')
+
+    // Unarchive from the Archived view: untombstoneSessions after the RPC.
+    act(() => untombstoneSessions(['s6']))
+    await waitFor(() => expect(rows()).toBe('s1,s2,s3,s4,s5,s6'))
+  })
+
   it('a failed archive (rollback) keeps the chat in the expanded list', async () => {
     // Guard for any fix: the release edge must re-admit the row.
     projectsStore.fetchProjectSessions.mockResolvedValue(hydrated(five))
